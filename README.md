@@ -23,8 +23,12 @@ one, so the default is "written," not "true."
 over SQLite FTS5) against a semantic vector index on a fixed set of real
 questions with known answers, and re-checks it on every run rather than
 settling it once. Whichever ranks better *this run* is the one that ranks —
-right now that's keyword, with the vector index only appended below it as
-extra recall, never reordering keyword's result. See `eval/queries.json` and
+in the author's private corpus (1,192 items) that's keyword at 0.785 MRR vs.
+0.436 for semantic-only — with the vector index only appended below it as
+extra recall, never reordering keyword's result. On this repo's small
+12-question demo set, keyword alone already finds all 12 (`pm eval` →
+`0.819 MRR, 12/12`); run `pm embed` first if you want the semantic/fusion
+rows in the comparison too. See `eval/queries.json` and
 `product_memory/evaluate.py`.
 
 ## How memory gets populated
