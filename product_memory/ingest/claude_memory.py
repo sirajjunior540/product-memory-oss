@@ -1,8 +1,9 @@
 """Import Claude Code auto-memory (~/.claude/projects/*/memory/*.md).
 
-This is the seed corpus: ~165 curated files across 7 projects. Source
-frontmatter is `name` / `description` / `metadata.type`; mapping to store
-types (naming convention wins over metadata when the filename is explicit):
+This is the seed corpus: however many curated files exist across your
+projects. Source frontmatter is `name` / `description` / `metadata.type`;
+mapping to store types (naming convention wins over metadata when the
+filename is explicit):
 
     feedback  -> gotcha        (most are workflow/code gotchas)
     reference -> runbook
@@ -31,16 +32,16 @@ from ..store import write_item
 
 CLAUDE_PROJECTS = Path("~/.claude/projects").expanduser()
 
-# Claude project dir slug -> (project id, repository) in projects.yaml
-DIR_TO_PROJECT: dict[str, tuple[str, str]] = {
-    "-Users-admin-Documents-repo-murrsal-microservices": ("nine", "murrsal-microservices"),
-    "-Users-admin-Documents-lamma": ("lamma", "lamma"),
-    "-Users-admin-Documents-repo-enterprise-enterprise-backend": ("enterprise", "enterprise-backend"),
-    "-Users-admin-Documents-repo-zakira": ("zakira", "zakira"),
-    "-Users-admin-Documents-repo-jar-jarvis": ("jar", "jarvis"),
-    "-Users-admin-Documents-repo-Enterviewer": ("enterviewer", "Enterviewer"),
-    "-Users-admin-Documents-repo-murrsal-microservices-sirajjunior-back": ("nine", "sirajjunior-back"),
-}
+# Claude Code turns a repo's absolute path into a project dir slug by
+# replacing path separators with hyphens (e.g. /Users/you/code/beacon ->
+# "-Users-you-code-beacon"). Map each slug you actually have to the
+# (project id, repository) pair it belongs to in projects.yaml — this has
+# to be a real path on your machine, so it can't ship pre-filled here.
+#
+# Example, if your demo repos were real checkouts under ~/code:
+#   "-Users-you-code-orbitcart": ("orbitcart", "orbitcart"),
+#   "-Users-you-code-beacon": ("beacon", "beacon"),
+DIR_TO_PROJECT: dict[str, tuple[str, str]] = {}
 
 TYPE_MAP = {"feedback": "gotcha", "reference": "runbook", "project": "architecture"}
 

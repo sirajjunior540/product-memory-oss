@@ -28,9 +28,9 @@ def _slug(text: str) -> str:
     return re.sub(r"[^A-Za-z0-9]+", "-", text).lower()[:70].strip("-")
 
 INSTRUCTIONS = """\
-Product memory for all of the user's projects (nine/murrsal, binya, enterprise,
-zakira, lamma, jar, ...). It explains what the system MEANS and WHY it was
-built this way; the current code is the source of truth for HOW.
+Product memory for all of the user's projects. It explains what the system
+MEANS and WHY it was built this way; the current code is the source of
+truth for HOW.
 
 - Call get_task_context before planning any non-trivial change.
 - Call get_domain_rules before touching money paths, auth, or tenant isolation.

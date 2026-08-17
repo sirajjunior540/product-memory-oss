@@ -59,11 +59,11 @@ def _is_excluded(path: Path, root: Path) -> bool:
     """Skip dependency trees and agent tooling.
 
     Any dot-directory under the root is skipped: `.claude/`, `.agents/`,
-    `.jarvis/`, `.cursor/`, `.venv/`, `.pytest_cache/`. These hold skills,
-    prompts, caches and tool state — thousands of files describing the
-    tooling rather than the product. One repo here had 2,008 markdown files
-    under `.jarvis/` and 4 real ones; another had 202 skill files and ~28
-    real docs. Without this rule the tooling drowns the product.
+    `.cursor/`, `.venv/`, `.pytest_cache/`, and similar agent-tooling
+    directories. These hold skills, prompts, caches and tool state —
+    sometimes thousands of files describing the tooling rather than the
+    product, easily outnumbering the real docs by 100:1 or more. Without
+    this rule the tooling drowns the product.
     """
     parts = path.relative_to(root).parts
     if _EXCLUDE_PARTS & set(parts):
