@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.pyc
+index.sqlite
+index.sqlite-*
+tests/_test-index.sqlite
+.pytest_cache/
+dist/
+dashboard.html
+.DS_Store
+usage.sqlite
+marks.sqlite
+vectors-*.npy
+chunks-*.json
+secret-literals.txt

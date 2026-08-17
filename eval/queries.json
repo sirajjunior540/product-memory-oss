@@ -1,0 +1,17 @@
+{
+  "_comment": "Retrieval evaluation set. Each case is a question phrased the way it would actually be asked, plus the note that genuinely answers it. Paraphrases are deliberate: they test recall past exact wording. Add a case whenever retrieval misses something in real use — that is how this set stays honest rather than tuned-to-pass.",
+  "cases": [
+    {"q": "can we charge past what was captured", "want": "domain-invariant-charged-equals-captured-minus-refunded"},
+    {"q": "why does capture use the gateway idempotency header instead of a db constraint", "want": "code-symbol-capture-payment"},
+    {"q": "why do idempotency keys come from the client not the server", "want": "adr-0004-idempotency-keys-generated-client-side"},
+    {"q": "we double charged a customer after a timeout retry", "want": "incident-2025-11-double-capture"},
+    {"q": "do two promo codes multiply together", "want": "integration-rule-promo-codes-stack-additively"},
+    {"q": "refund shows twice because the webhook beat the api response", "want": "gotcha-refund-webhook-can-race-sync-response"},
+    {"q": "one tenant's blast delayed another tenant's password reset", "want": "incident-2025-06-fifo-starvation"},
+    {"q": "why does a batch never mix two tenants notifications together", "want": "architecture-batches-by-tenant-then-channel"},
+    {"q": "can a user mute security alerts", "want": "product-rule-security-alerts-cannot-be-globally-muted"},
+    {"q": "how many times does a webhook retry before dead letter", "want": "integration-rule-webhook-retry-backoff"},
+    {"q": "why round robin instead of order by enqueued_at", "want": "code-symbol-next-batch-for-tenant"},
+    {"q": "what changed when the queue moved off redis", "want": "worklog-migrated-queue-to-priority-queue"}
+  ]
+}

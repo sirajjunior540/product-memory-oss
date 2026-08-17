@@ -1,0 +1,22 @@
+# Project registry: maps memory metadata -> demo repos on disk.
+# In a real deployment this points at your actual repositories; here it
+# points at the tiny stub repos under demo-repos/ so staleness checks and
+# repo_path() resolution have something real to work against.
+
+projects:
+  orbitcart:
+    description: >
+      Demo checkout & payments service. Exists to show how domain invariants
+      and money-path rules (get_domain_rules) get captured and served.
+    repositories:
+      orbitcart:
+        path: ./demo-repos/orbitcart
+
+  beacon:
+    description: >
+      Demo multi-tenant notification/dispatch service. Exists to show
+      architecture and integration-rule memories, and the incident that
+      produced them.
+    repositories:
+      beacon:
+        path: ./demo-repos/beacon
