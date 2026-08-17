@@ -12,6 +12,58 @@ two fictional services, `orbitcart` (checkout/payments) and `beacon`
 out of the box without pointing at anyone's real codebase. Point
 `projects.yaml` at your own repos to use it for real.
 
+## Get it running — no coding experience needed
+
+**1. Download it.** Pick whichever is easier:
+   - If you have Git: open Terminal and run `git clone <this repo's URL>`
+   - If you don't: on the GitHub page, click the green **Code** button →
+     **Download ZIP**, then unzip it.
+
+**2. Open a terminal inside the folder you just downloaded.**
+   - **Mac:** find the folder in Finder, right-click it, choose *New Terminal
+     at Folder* (or open Terminal and type `cd ` followed by dragging the
+     folder in, then press Enter).
+   - **Windows:** open the folder in File Explorer, hold Shift and
+     right-click inside it, choose *Open PowerShell window here*.
+   - **Linux:** right-click inside the folder in your file manager, choose
+     *Open Terminal Here* (varies by desktop).
+
+**3. Run the setup script.**
+   - **Mac / Linux:** type `bash setup.sh` and press Enter.
+   - **Windows:** type `.\setup.ps1` and press Enter. If it says the script
+     is blocked, run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`
+     once first, then try again.
+
+That's it — it installs everything this project needs (nothing system-wide,
+no admin password), builds the included demo, and runs a real search to
+prove it works. You'll see something like:
+
+```
+✓ Python 3 found (3.13.5)
+✓ uv found
+✓ Dependencies installed
+✓ Demo memory store indexed
+
+Trying a real search against the demo store...
+  8.75  [adr/verified] adr-0004-idempotency-keys-generated-client-side
+        ADR-0004: idempotency keys are generated client-side, not server-side
+```
+
+If Claude Code is already on your machine, the script will offer to connect
+Product Memory to it — say yes, restart Claude Code, and it's live for every
+project. If not, or if you use a different coding agent, see **MCP tools**
+below and point your agent's MCP config at
+`uv run --directory <this folder> python -m product_memory.server`.
+
+Once it's running, try:
+```bash
+uv run pm serve             # a local web page to browse the memory
+uv run pm search "your question here"
+```
+
+When you're ready to use it for real (not the demo), open `projects.yaml`
+and point it at your own repositories instead.
+
 ## The two design bets
 
 **Nothing an agent writes is trusted on arrival.** Every fact proposed via
@@ -89,6 +141,10 @@ pm stale                 # notes whose source moved on
 redaction — see `PM_REVIEW=1` to force quarantine instead)
 
 ## Setup
+
+New to this and just want it running? Use `bash setup.sh` (`.\setup.ps1` on
+Windows) instead — see **Get it running** above. The manual steps below are
+the same thing, spelled out:
 
 ```bash
 git clone <this repo>
