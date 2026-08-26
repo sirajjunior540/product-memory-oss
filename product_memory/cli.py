@@ -3,6 +3,9 @@
     pm index                 rebuild index.sqlite from memory-store/
     pm search "query"        test retrieval by hand (retrieval quality gate)
     pm stale                 items whose source changed since source_commit
+    pm wire                  install the agent instruction block into CLAUDE.md
+    pm intentions            open prospective-memory obligations
+    pm fire --since REF      what those commits activated (git as event source)
     pm review                list/approve _inbox/ proposals
     pm ingest claude|docs    run importers (--apply to write, default dry-run)
     pm dashboard             generate a local HTML browser (never uploaded)
@@ -47,6 +50,41 @@ def main(argv: list[str] | None = None) -> int:
 
     p_stale = sub.add_parser("stale", help="report memories whose source changed")
     p_stale.add_argument("--project")
+
+    p_wire = sub.add_parser(
+        "wire", help="install the agent instruction block into ~/.claude/CLAUDE.md")
+    p_wire.add_argument("--target", help="file to install into "
+                        "(default ~/.claude/CLAUDE.md; use a repo's CLAUDE.md "
+                        "or AGENTS.md to scope it to one project)")
+    p_wire.add_argument("--check", action="store_true",
+                        help="report what would change and exit non-zero if "
+                             "the file is not current; writes nothing")
+    p_wire.add_argument("--print", action="store_true", dest="print_only",
+                        help="print the block and exit")
+    p_wire.add_argument("--yes", action="store_true",
+                        help="replace an existing, differing section without "
+                             "asking (for setup scripts)")
+    p_wire.add_argument("--no-backup", action="store_false", dest="backup",
+                        help="skip the timestamped backup")
+
+    p_int = sub.add_parser("intentions",
+                            help="list prospective-memory obligations")
+    p_int.add_argument("--project")
+    p_int.add_argument("--repo", dest="repository")
+    p_int.add_argument("--all", action="store_true", dest="show_all",
+                       help="include closed (done/retired/expired) ones")
+
+    p_fire = sub.add_parser(
+        "fire", help="activate intentions against a range of commits")
+    p_fire.add_argument("--since", default="HEAD~1",
+                        help="base ref for the diff (default HEAD~1)")
+    p_fire.add_argument("--until", default="HEAD")
+    p_fire.add_argument("--project")
+    p_fire.add_argument("--repo", dest="repository")
+    p_fire.add_argument("--paths", nargs="*",
+                        help="changed paths instead of asking git (testing)")
+    p_fire.add_argument("--dry-run", action="store_true", dest="dry_run",
+                        help="report without counting fires or retiring anything")
 
     p_review = sub.add_parser("review", help="walk _inbox/ proposals, promote or reject")
     p_review.add_argument("--by", default="siraj", help="verified_by name on approval")
@@ -94,8 +132,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "eval":
-        from .evaluate import report
-        return report(limit=args.limit)
+        from .evaluate import activation_report, report
+        rc = report(limit=args.limit)
+        return activation_report() or rc
 
     if args.command == "conventions":
         from datetime import date
@@ -164,6 +203,145 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{r.item_id}: {r.reason}")
         print(f"{len(reports)} stale/uncheckable item(s)")
         return 0 if not reports else 1
+
+    if args.command == "wire":
+        import difflib
+        from pathlib import Path as _Path
+
+        from . import instructions
+
+        target = _Path(args.target).expanduser() if args.target else instructions.DEFAULT_TARGET
+        try:
+            result = instructions.plan(target)
+        except (OSError, ValueError) as exc:
+            print(f"cannot read the instruction block: {exc}")
+            return 2
+
+        if args.print_only:
+            print(result["block"])
+            return 0
+
+        status = result["status"]
+        if (
+            status == "update"
+            and result["placeholder"]
+            and not instructions.placeholder_in(result["existing"] or "")
+        ):
+            print(f"refused: {target} has a filled-in '## Product memory' "
+                  f"section, and this repo's INSTRUCTION_BLOCK.md still holds "
+                  f"the placeholder {result['placeholder']!r}.")
+            print("  Nothing was changed. Two clones of this project can hold "
+                  "two different blocks aimed at the same file — edit the block "
+                  "here, or pass --target.")
+            return 2
+        if status == "current":
+            print(f"{target}: already current — nothing to do")
+            return 0
+        if status == "create":
+            print(f"{target}: does not exist yet; the block will create it")
+        elif status == "append":
+            print(f"{target}: no '## Product memory' section; the block will be "
+                  f"appended (nothing else is touched)")
+        else:
+            print(f"{target}: the '## Product memory' section differs from "
+                  f"INSTRUCTION_BLOCK.md. Diff (current -> canonical):\n")
+            diff = difflib.unified_diff(
+                (result["existing"] or "").splitlines(),
+                result["block"].splitlines(),
+                fromfile="your CLAUDE.md", tofile="INSTRUCTION_BLOCK.md",
+                lineterm="",
+            )
+            for line in diff:
+                print(f"  {line}")
+            print()
+
+        if args.check:
+            print("(--check: nothing written)")
+            return 1
+
+        if status == "update" and not args.yes:
+            # Only this case asks. A create or an append cannot lose anything;
+            # replacing a section the user may have edited by hand can.
+            try:
+                answer = input("Replace that section? [y/N] ").strip().lower()
+            except (EOFError, KeyboardInterrupt):
+                # No tty (piped into a script, or Ctrl-C). Silence is not
+                # consent for replacing a file the user maintains by hand.
+                print("\nno answer — left alone. Use --yes in a script.")
+                return 1
+            if answer != "y":
+                print("left alone. Re-run with --yes to replace it, or edit "
+                      "INSTRUCTION_BLOCK.md if your version is the better one.")
+                return 1
+
+        try:
+            written = instructions.apply(target, backup=args.backup)
+        except instructions.PlaceholderWouldOverwrite as exc:
+            print(f"refused: {exc}")
+            print("  (a placeholder may create a new file, but never replace a "
+                  "filled-in one)")
+            return 2
+        print(f"installed -> {written['target']}")
+        if written["backup"]:
+            print(f"  previous version kept at {written['backup']}")
+        print("  restart Claude Code (or your agent) to pick it up")
+        return 0
+
+    if args.command == "intentions":
+        from datetime import date
+
+        from . import intentions as pm_intentions
+
+        today = date.today()
+        items = (
+            pm_intentions.all_intentions(args.project, args.repository)
+            if args.show_all
+            else pm_intentions.live_intentions(args.project, args.repository)
+        )
+        if not items:
+            print("no intentions" + ("" if args.show_all else " open"))
+            return 0
+        for item in items:
+            state = item.state or "pending"
+            if pm_intentions.is_live(item, today):
+                mark = state
+            else:
+                mark = state if state not in pm_intentions.LIVE_STATES else "expired"
+            print(f"[{mark:<8}] {item.id}")
+            print(f"           {item.title}")
+            print(f"           when {item.trigger_type}: {item.trigger_resource}")
+            detail = [f"expires {item.expires_at}" if item.expires_at else "no expiry"]
+            if item.fired_count:
+                detail.append(f"fired {item.fired_count}x (last {item.last_fired})")
+            if item.refs:
+                detail.append("refs " + ", ".join(item.refs))
+            print(f"           {' · '.join(detail)}")
+        print(f"\n{len(items)} intention(s)")
+        return 0
+
+    if args.command == "fire":
+        from . import intentions as pm_intentions
+
+        result = pm_intentions.fire(
+            since=args.since, until=args.until, project=args.project,
+            repository=args.repository, paths=args.paths, dry_run=args.dry_run,
+        )
+        for entry in result["retired"]:
+            print(f"retired {entry['id']}: {entry['reason']}")
+        for entry in result["fired"]:
+            print(f"FIRED {entry['id']}  [{entry['tier']}]")
+            print(f"      {entry['intention']}")
+            print(f"      because {entry['reason']}")
+        for err in result["errors"]:
+            print(f"skipped {err}")
+        n = len(result["fired"])
+        event = ("the given paths" if args.paths is not None
+                 else f"{args.since}..{args.until}")
+        print(f"\n{n} intention(s) activated by {event}"
+              + (" (dry run)" if args.dry_run else ""))
+        if n:
+            print("resolve them with `resolve_intention` or let them expire")
+        return 0
 
     if args.command == "propose":
         from datetime import date

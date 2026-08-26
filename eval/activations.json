@@ -1,0 +1,140 @@
+{
+  "_comment": "Activation evaluation set for prospective memory. Retrieval is scored by MRR — did the right note rank high. Activation cannot be: the number that decides whether anyone leaves this feature switched on is the FALSE-FIRE rate, so every event here also asserts what must NOT fire. `expect` is exhaustive: any intention that fires and is not listed is a false fire and fails the run. Add a case whenever a real fire surprises you in either direction.",
+  "intentions": [
+    {
+      "id": "int-recheck-refund-after-capture-change",
+      "project": "orbitcart",
+      "repository": "orbitcart",
+      "title": "Re-check the refund path against the capture contract",
+      "trigger_type": "symbol",
+      "trigger_resource": "orbitcart/payments/capture.py::capture_payment",
+      "expires_at": "2026-12-31",
+      "content": "WHEN: capture_payment changes\nDO: verify refunds still reconcile against captured amounts."
+    },
+    {
+      "id": "int-audit-payments-dir",
+      "project": "orbitcart",
+      "repository": "orbitcart",
+      "title": "Re-read the money-path invariants before shipping payments changes",
+      "trigger_type": "path",
+      "trigger_resource": "orbitcart/payments/",
+      "expires_at": "2026-12-31",
+      "content": "WHEN: anything under payments/ changes\nDO: re-read the charged==captured-minus-refunded invariant."
+    },
+    {
+      "id": "int-scheduler-priority-metrics",
+      "project": "beacon",
+      "repository": "beacon",
+      "title": "Add starvation metrics when the scheduler is next touched",
+      "trigger_type": "path",
+      "trigger_resource": "beacon/dispatch/scheduler.py",
+      "expires_at": "2026-12-31",
+      "content": "WHEN: scheduler.py changes\nDO: add the per-tenant wait-time metric the FIFO incident asked for."
+    },
+    {
+      "id": "int-drop-legacy-promo-flag",
+      "project": "orbitcart",
+      "repository": "orbitcart",
+      "title": "Drop the legacy promo flag after the rollout window",
+      "trigger_type": "date",
+      "trigger_resource": "2026-09-01",
+      "expires_at": "2026-12-31",
+      "content": "WHEN: 2026-09-01 arrives\nDO: remove the legacy_promo_stacking flag and its branch."
+    },
+    {
+      "id": "int-expired-never-fires",
+      "project": "orbitcart",
+      "repository": "orbitcart",
+      "title": "Obligation whose window has closed",
+      "trigger_type": "path",
+      "trigger_resource": "orbitcart/payments/capture.py",
+      "expires_at": "2026-01-01",
+      "content": "WHEN: capture.py changes\nDO: nothing — this one is past its expiry and must stay silent."
+    },
+    {
+      "id": "int-already-done-never-fires",
+      "project": "orbitcart",
+      "repository": "orbitcart",
+      "title": "Obligation already acted on",
+      "trigger_type": "path",
+      "trigger_resource": "orbitcart/payments/capture.py",
+      "state": "done",
+      "expires_at": "2026-12-31",
+      "content": "WHEN: capture.py changes\nDO: nothing — resolved, and a closed obligation is history."
+    }
+  ],
+  "events": [
+    {
+      "name": "capture_payment itself changed",
+      "today": "2026-08-26",
+      "paths": ["orbitcart/payments/capture.py"],
+      "symbols": ["capture_payment", "idempotency_key"],
+      "expect": ["int-recheck-refund-after-capture-change", "int-audit-payments-dir"]
+    },
+    {
+      "name": "same file, a different function — the symbol trigger must hold",
+      "today": "2026-08-26",
+      "paths": ["orbitcart/payments/capture.py"],
+      "symbols": ["build_receipt"],
+      "expect": ["int-audit-payments-dir"]
+    },
+    {
+      "name": "same basename in an unrelated directory must not fire anything",
+      "today": "2026-08-26",
+      "paths": ["beacon/dispatch/capture.py"],
+      "symbols": ["capture_payment"],
+      "expect": []
+    },
+    {
+      "name": "a different repo's file",
+      "today": "2026-08-26",
+      "paths": ["beacon/dispatch/scheduler.py"],
+      "symbols": ["next_batch_for_tenant"],
+      "expect": ["int-scheduler-priority-metrics"]
+    },
+    {
+      "name": "unrelated commit — the quiet case, and the one that matters most",
+      "today": "2026-08-26",
+      "paths": ["README.md", "orbitcart/api/serializers.py"],
+      "symbols": ["OrderSerializer"],
+      "expect": []
+    },
+    {
+      "name": "the date arrives",
+      "today": "2026-09-02",
+      "paths": [],
+      "symbols": [],
+      "expect": ["int-drop-legacy-promo-flag"]
+    },
+    {
+      "name": "before the date, nothing is due",
+      "today": "2026-08-01",
+      "paths": [],
+      "symbols": [],
+      "expect": []
+    },
+    {
+      "name": "no paths, but the task names the symbol — second-tier text match",
+      "today": "2026-08-26",
+      "task": "rewrite capture_payment to use the new gateway client",
+      "paths": [],
+      "symbols": null,
+      "expect": ["int-recheck-refund-after-capture-change"]
+    },
+    {
+      "name": "task text about something else stays quiet",
+      "today": "2026-08-26",
+      "task": "add a health check endpoint to the api",
+      "paths": [],
+      "symbols": null,
+      "expect": []
+    },
+    {
+      "name": "paths only, no diff: a symbol trigger degrades to its path part",
+      "today": "2026-08-26",
+      "paths": ["orbitcart/payments/capture.py"],
+      "symbols": null,
+      "expect": ["int-recheck-refund-after-capture-change", "int-audit-payments-dir"]
+    }
+  ]
+}

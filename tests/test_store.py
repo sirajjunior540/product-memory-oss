@@ -60,3 +60,46 @@ def test_packet_models_have_safe_defaults():
 def test_invalid_type_rejected():
     with pytest.raises(Exception):
         MemoryItem(id="x", project="orbitcart", type="essay", title="t")
+
+
+def _item(**kw):
+    base = dict(
+        id="code-symbol-decide", project="orbitcart", repository="orbitcart",
+        type="code_symbol", title="decide", status="proposed",
+        content="WHAT: sizes one candidate",
+    )
+    return MemoryItem(**{**base, **kw})
+
+
+def test_same_id_under_a_different_repo_is_suffixed_not_duplicated(tmp_path: Path):
+    """The bug that broke `pm index` for weeks: the same three notes were
+    written under repository 'checkout' and again under 'acme/checkout',
+    so two files claimed one id and index.build refused the whole rebuild.
+    """
+    from product_memory.store import write_verified
+
+    first = write_verified(_item(), verified_by="auto", store_dir=tmp_path)
+    second = write_verified(
+        _item(repository="acme/orbitcart"), verified_by="auto",
+        store_dir=tmp_path,
+    )
+    assert first != second
+    ids = sorted(i.id for i in iter_items(tmp_path))
+    assert ids == ["code-symbol-decide", "code-symbol-decide-2"]
+    # both notes survive — which one is right is not the writer's call
+    assert len(ids) == len(set(ids))
+
+
+def test_rewriting_the_same_note_in_place_still_overwrites(tmp_path: Path):
+    """Suffixing must not fire for a genuine update: same project and
+    repository is the same note, and updating it is the whole point of
+    write_item being idempotent by id."""
+    from product_memory.store import write_verified
+
+    first = write_verified(_item(), verified_by="auto", store_dir=tmp_path)
+    again = write_verified(
+        _item(content="WHAT: revised"), verified_by="auto", store_dir=tmp_path
+    )
+    assert first == again
+    items = list(iter_items(tmp_path))
+    assert len(items) == 1 and "revised" in items[0].content

@@ -59,16 +59,56 @@ uv run pm search "why do idempotency keys come from the client" | head -3
 echo
 
 # 6. Optional: connect it to Claude Code, if it's on this machine
+CLAUDE_PRESENT=0
 if command -v claude >/dev/null 2>&1; then
+  CLAUDE_PRESENT=1
   read -r -p "Claude Code is on this machine. Connect Product Memory to it now, for every project? [y/N] " REPLY
   if [[ "${REPLY:-}" =~ ^[Yy]$ ]]; then
     claude mcp add --scope user product-memory -- uv run --directory "$(pwd)" python -m product_memory.server
-    ok "Connected. Restart Claude Code to pick it up."
+    ok "Connected."
   else
     say "Skipped — you can do this later, see README.md."
   fi
 else
   say "${DIM}Claude Code CLI wasn't found on this machine — that's fine. See README.md for how to connect this to whatever coding agent you use.${RESET}"
+fi
+
+# 7. The rules that tell an agent WHEN to call the tools.
+#
+# Deliberately NOT nested inside step 6: registering the server and installing
+# the rules are two independent things, and the common re-run case is someone
+# who already registered it (so they answer "no" above) and would otherwise
+# never be offered the half that actually changes agent behaviour. The server's
+# own instructions are read once at connect; ~/.claude/CLAUDE.md is re-injected
+# every session, which is why this step exists at all.
+if [[ "$CLAUDE_PRESENT" == "1" ]]; then
+  say ""
+  say "${BOLD}The rules that tell an agent when to use this${RESET}"
+  # `set -e` is on: a bare assignment from a failing command substitution would
+  # abort the whole script, so the exit code is captured with `||` instead.
+  WIRE_RC=0
+  WIRE_OUT="$(uv run pm wire --check 2>&1)" || WIRE_RC=$?
+  if [[ "$WIRE_RC" == "0" ]]; then
+    ok "~/.claude/CLAUDE.md is already up to date."
+  elif [[ "$WIRE_RC" == "2" ]]; then
+    # Refused on purpose — offering an install that cannot succeed would be
+    # worse than saying why.
+    warn "Not installing the rules:"
+    say "$WIRE_OUT"
+  else
+    say "${DIM}This adds a '## Product memory' section to ~/.claude/CLAUDE.md."
+    say "Your other sections are kept untouched, and anything replaced is backed up.${RESET}"
+    read -r -p "Install the instruction block? [y/N] " REPLY
+    if [[ "${REPLY:-}" =~ ^[Yy]$ ]]; then
+      # Exit 2 means it refused on purpose (e.g. the block here still has the
+      # placeholder project list while the target is already filled in).
+      uv run pm wire --yes || say "${YELLOW}Not installed — see the message above.${RESET}"
+    else
+      say "Skipped — run 'uv run pm wire' whenever you want it."
+    fi
+  fi
+  say "${DIM}Edit INSTRUCTION_BLOCK.md (start with the project list) and re-run 'uv run pm wire' to change the rules.${RESET}"
+  ok "Restart Claude Code to pick everything up."
 fi
 
 echo

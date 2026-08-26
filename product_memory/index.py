@@ -15,6 +15,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from .config import DB_PATH, STORE_DIR
+from .digest import informative_terms
 from .models import MemoryItem, SearchHit
 from .store import iter_items
 
@@ -36,12 +37,29 @@ CREATE TABLE items (
     tags TEXT,
     file TEXT,
     symbol TEXT,
+    -- intention (prospective memory) columns; NULL for every other type
+    trigger_type TEXT,
+    trigger_resource TEXT,
+    state TEXT,
+    expires_at TEXT,
+    fired_count INTEGER DEFAULT 0,
+    last_fired TEXT,
+    dedupe_key TEXT,
     content TEXT,
     store_path TEXT
 );
 CREATE VIRTUAL TABLE items_fts USING fts5(
     title, content, tags, file, symbol,
-    content='items', content_rowid='rowid'
+    content='items', content_rowid='rowid',
+    -- Porter stemming, because these notes and the questions asked of them use
+    -- different forms of the same word: a note titled "charged equals captured
+    -- minus refunded" was losing "can we charge past what was captured" to a
+    -- note that merely shared the filler words, since unstemmed "charge" and
+    -- "charged" are unrelated terms to FTS5. Measured on eval/queries.json:
+    -- 0.812 -> 0.917 MRR. Stemming plus dropping stopwords from the query is
+    -- what got it; either alone leaves most of the gain on the table (0.861
+    -- with stemming only).
+    tokenize='porter unicode61'
 );
 """
 
@@ -50,6 +68,17 @@ BM25_WEIGHTS = (5.0, 1.0, 3.0, 2.0, 2.0)
 BOOST_VERIFIED = 2.0
 BOOST_EXACT_TITLE = 3.0
 BOOST_FRESH_90D = 1.0
+# Intentions are ACTIVATED, not retrieved: an open obligation is not an answer
+# to "why does capture work this way". Measured on the demo set: the penalty
+# moves MRR 0.808 -> 0.812 and drops the intention off the first page of a
+# "why" query, while it stays rank 1 for a query actually about the obligation
+# ("what did we promise to re-check about refunds"). Hence a penalty and not a
+# filter — `pm search` can still find one when you are looking for it.
+#
+# The remaining gap to the 0.819 this set scored before the intention existed
+# is not displacement: it is BM25 IDF shifting because the corpus gained a
+# document containing "capture"/"refund". Adding any note does that.
+PENALTY_INTENTION = -2.5
 
 _TOKEN_RE = re.compile(r"[A-Za-z0-9_]+")
 log = logging.getLogger(__name__)
@@ -74,7 +103,8 @@ def build(store_dir: Path = STORE_DIR, db_path: Path = DB_PATH) -> int:
             # one made memories unreachable while the count still looked right.
             try:
                 conn.execute(
-                    "INSERT INTO items VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "INSERT INTO items VALUES "
+                    "(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (
                     item.id, item.project, item.repository, item.service,
                     item.type, item.status, item.title, item.source,
@@ -82,6 +112,11 @@ def build(store_dir: Path = STORE_DIR, db_path: Path = DB_PATH) -> int:
                     "\n".join(item.refs),
                     item.updated_at.isoformat() if item.updated_at else None,
                     " ".join(item.tags), item.file, item.symbol,
+                    item.trigger_type, item.trigger_resource, item.state,
+                    item.expires_at.isoformat() if item.expires_at else None,
+                    item.fired_count,
+                    item.last_fired.isoformat() if item.last_fired else None,
+                    item.dedupe_key,
                         item.content, item.store_path,
                     ),
                 )
@@ -111,6 +146,13 @@ def _row_to_item(row: sqlite3.Row) -> MemoryItem:
         updated_at=date.fromisoformat(row["updated_at"]) if row["updated_at"] else None,
         tags=row["tags"].split() if row["tags"] else [],
         file=row["file"], symbol=row["symbol"],
+        trigger_type=row["trigger_type"],
+        trigger_resource=row["trigger_resource"],
+        state=row["state"],
+        expires_at=date.fromisoformat(row["expires_at"]) if row["expires_at"] else None,
+        fired_count=row["fired_count"] or 0,
+        last_fired=date.fromisoformat(row["last_fired"]) if row["last_fired"] else None,
+        dedupe_key=row["dedupe_key"],
         content=row["content"], store_path=row["store_path"],
     )
 
@@ -124,6 +166,8 @@ def _score(row: sqlite3.Row, rank: float, tokens: list[str]) -> tuple[float, lis
         score += BOOST_EXACT_TITLE
     if row["status"] == "verified":
         score += BOOST_VERIFIED
+    if row["type"] == "intention":
+        score += PENALTY_INTENTION
     if row["updated_at"]:
         try:
             if date.fromisoformat(row["updated_at"]) >= date.today() - timedelta(days=90):
@@ -151,10 +195,19 @@ def search(
 
     Items marked 'outdated' (e.g. bulk-imported archive docs) are excluded by
     default — they are kept for history, not for answering current questions.
+    So are closed intentions, for the same reason.
     """
     tokens = [t.lower() for t in _TOKEN_RE.findall(query)]
     if not tokens:
         return []
+    # Stopwords out of the ranking, not just out of the reporting. "can we
+    # charge past what was captured" is mostly filler, and while it was in the
+    # query a note that merely shared "we"/"can"/"past" could outscore the
+    # invariant that answers it — BM25 gives every matched term some weight,
+    # and a common word matched in a short title is worth more than it should
+    # be. Falls back to the raw tokens when a query is nothing but stopwords,
+    # so "how do i do this" still searches for something.
+    tokens = informative_terms(tokens) or tokens
     # OR-of-tokens for recall; boosts push complete matches up.
     fts_query = " OR ".join(f'"{t}"' for t in tokens)
 
@@ -175,6 +228,12 @@ def search(
         filt.append("items.status = 'verified'")
     elif not include_outdated:
         filt.append("items.status != 'outdated'")
+    # A closed intention is history, not an answer: "we already migrated
+    # RefundService" must not rank as a thing still to do. Kept in the store
+    # (and in `include_outdated` results) because the record of having done it
+    # is worth having.
+    if not include_outdated:
+        filt.append("(items.state IS NULL OR items.state NOT IN ('done','retired'))")
 
     where = ["items_fts MATCH ?", *filt]
     params = [fts_query, *fparams]

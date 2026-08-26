@@ -18,6 +18,10 @@ dependencies = [
 
 [project.scripts]
 pm = "product_memory.cli:main"
+# The MCP entry point. Named as a script so an agent host can launch the server
+# without knowing the module path — `uvx product-memory-mcp` once this is on an
+# index, or `uv run product-memory-mcp` from a clone.
+product-memory-mcp = "product_memory.server:main"
 
 [dependency-groups]
 dev = ["pytest>=8.0"]

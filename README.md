@@ -55,6 +55,34 @@ project. If not, or if you use a different coding agent, see **MCP tools**
 below and point your agent's MCP config at
 `uv run --directory <this folder> python -m product_memory.server`.
 
+**You never start this server yourself.** It speaks MCP over stdio, so the
+agent launches it as a subprocess when it needs it and shuts it down after —
+there is no port, no daemon, and nothing to leave running. `pm serve` is a
+separate, optional thing: a local web page for *you* to browse the store.
+
+To connect it by hand, or on another machine:
+
+```bash
+# every project on this machine (what setup.sh does)
+claude mcp add --scope user product-memory -- \
+    uv run --directory "$(pwd)" python -m product_memory.server
+
+claude mcp get product-memory     # check it: should say ✔ Connected
+```
+
+Scopes, if you need a different one: `--scope user` is per-machine and
+all-projects; `--scope local` is you-only in the current project; `--scope
+project` writes a committed `.mcp.json`, which is how you hand a *team* the
+same server — anyone who opens that repo is prompted to approve it, and
+approval is all they do. The catch with `project` scope is that the command
+line has to resolve on their machine too, so it only works if everyone has the
+clone in the same relative place.
+
+The MCP registration is only half of it. The tools exist as soon as the server
+connects, but an agent still has to be told *when* to call them — that part
+lives in `CLAUDE.md` — see **Wiring it into your agent** below for the block to
+copy.
+
 Once it's running, try:
 ```bash
 uv run pm serve             # a local web page to browse the memory
@@ -78,10 +106,20 @@ settling it once. Whichever ranks better *this run* is the one that ranks —
 in the author's private corpus (1,192 items) that's keyword at 0.785 MRR vs.
 0.436 for semantic-only — with the vector index only appended below it as
 extra recall, never reordering keyword's result. On this repo's small
-12-question demo set, keyword alone already finds all 12 (`pm eval` →
-`0.819 MRR, 12/12`); run `pm embed` first if you want the semantic/fusion
+12-question demo set, keyword alone finds all 12 (`pm eval` →
+`0.917 MRR, 12/12`); run `pm embed` first if you want the semantic/fusion
 rows in the comparison too. See `eval/queries.json` and
-`product_memory/evaluate.py`.
+`product_memory/evaluate.py`. (The private-corpus figures predate the Porter
+stemming + stopword change that took the demo set from 0.812 to 0.917; the
+demo number is the current one.)
+
+**And activation is measured separately, on its false-fire rate.** Prospective
+memory (below) is not scored by MRR — there is no ranked list, an obligation
+either fires or it does not, and the expensive mistake is asymmetric. A missed
+fire costs one forgotten obligation; a false fire costs the reader's attention
+on every later fire, including the real ones. So `eval/activations.json` states
+the *complete* expected set for each event, and anything that fires outside it
+fails the run. `pm eval` reports both scores.
 
 ## How memory gets populated
 
@@ -93,6 +131,7 @@ Never a full backfill — it would be stale before it finished. Four channels:
 | 1b | Doc-tree import | once per large docs tree | bulk import with hard filtering (drops vendored docs, stubs, duplicates, "✅ Fixed!" session reports) |
 | 2 | Change-time capture | every finished agent task | agent calls `propose_memory` → lands as `proposed` → promoted with `pm review` |
 | 3 | Ask-time backfill | whenever you ask "why does X work like this?" | the agent researches once, answers you, and proposes the answer as a memory |
+| 4 | Prospective capture | when an agent finds work it cannot do yet | `record_intention` → an obligation that activates later, when the trigger it names actually happens |
 
 ## Layout
 
@@ -110,13 +149,17 @@ product_memory/
   evaluate.py           `pm eval` — MRR per retrieval mode, the ranking gate
   conventions.py        derive a repo's house style (declared + observed)
   retrieval.py          packet assembly (deterministic, no LLM)
+  intentions.py         prospective memory: obligations + the trigger matcher
+  instructions.py       `pm wire` — installs the CLAUDE.md rules idempotently
   staleness.py           flags memories whose source code/doc changed since
   server.py             FastMCP stdio server — the MCP tools
   webapp.py             FastAPI local server (`pm serve`), loopback only
   dashboard.py          the review queue UI
   ingest/                importers + secret redaction
   cli.py                `pm` — the commands below
+INSTRUCTION_BLOCK.md    the agent rules — source of truth, installed by `pm wire`
 eval/queries.json       retrieval cases with known answers
+eval/activations.json   activation cases — including what must NOT fire
 tests/
 ```
 
@@ -131,6 +174,12 @@ pm conventions --project beacon --repo beacon   # derive a repo's house style
 pm review                # the only path from proposed to verified
 pm index && pm embed     # rebuild the keyword index and the chunked vector index
 pm stale                 # notes whose source moved on
+pm wire                  # install the agent rules into ~/.claude/CLAUDE.md
+pm wire --check          # is that file current? (writes nothing)
+pm intentions            # open obligations (prospective memory)
+pm intentions --all      # including the closed and retired ones
+pm fire --since HEAD~5   # what those commits activated; git as the event source
+pm fire --since HEAD~5 --dry-run   # same, without counting the fires
 ```
 
 ## MCP tools
@@ -138,7 +187,70 @@ pm stale                 # notes whose source moved on
 `get_task_context` · `search_product_memory` · `get_project_overview` ·
 `get_domain_rules` · `get_related_decisions` · `why_code(file, symbol)` ·
 `get_recent_work` · `propose_memory` (writes `proposed`, or auto-approves with
-redaction — see `PM_REVIEW=1` to force quarantine instead)
+redaction — see `PM_REVIEW=1` to force quarantine instead) ·
+`record_intention` · `resolve_intention` · `get_pending_intentions`
+
+## Prospective memory: what we promised to do later
+
+Everything above is **pull**. An agent asks a question and the store answers
+it; nothing surfaces unless somebody thinks to look. That leaves one specific
+failure untouched — the thing an agent worked out correctly in one session and
+nobody remembers in the session where it finally matters:
+
+> "If the payment contract changes, the refund path needs re-deriving."
+
+Recorded as a fact, that sentence only comes back if a future session happens
+to search for it. Recorded as an **intention**, it comes back when
+`capture.py` changes.
+
+| Memory | Question it answers | How it reaches you |
+|---|---|---|
+| semantic (rules, ADRs, invariants) | what do we know | retrieved when you ask |
+| episodic (incidents, worklog) | what happened | retrieved when you ask |
+| **prospective (intentions)** | **what did we promise to do when X happens** | **activated by X** |
+
+**There is no daemon, deliberately.** The store is markdown in git and
+`index.sqlite` is disposable — that is what makes the whole thing reviewable in
+a pull request, and a trigger daemon would buy push semantics by giving it up.
+So activation borrows the moments an agent already crosses:
+
+1. **`get_task_context(task, paths=…)`** — agents are already told to call this
+   before planning, and it carries the paths the task is about. That is an event
+   announcement in all but name, so any intention those paths activate rides
+   back in `pending_intentions`. Read-only: it reports, it does not count fires.
+2. **`pm fire --since <ref>`** — git as the event source. `staleness.py` already
+   asks git "did this file change after the memory was written"; activation asks
+   the same question with the opposite verb — did the world move *into* an
+   obligation. Run it from a `post-commit` hook or in CI. This is the path that
+   counts fires.
+3. **`resolve_intention`** — the agent that satisfied an obligation is the only
+   thing that knows it is closed.
+
+Three trigger types, matched structurally before anything fuzzy is tried:
+
+```
+path    orbitcart/payments/capture.py      exact file
+        orbitcart/payments/               anything in the directory
+        orbitcart/payments/*.py           glob
+symbol  orbitcart/payments/capture.py::capture_payment
+                                          that name, in a diff to that file
+date    2026-09-01                        on or after it
+```
+
+A trigger written as a bare `capture.py` matches that path exactly and *not*
+every `capture.py` in the tree — the near-miss is the whole risk here, so
+matching stays deliberately literal. Naming the task's own symbol in the task
+text is a second tier, reported as `tier: "text"`, so a reader can tell "your
+diff touched this" from "your sentence mentioned this".
+
+**Two guards, neither optional.** Every intention expires (90 days by default),
+and anything that fires five times without being resolved is retired as too
+broad. The failure that kills a feature like this is not the fire it misses —
+it is the false fire that teaches its reader to skip the block, which costs the
+real fires too. `pm eval` scores exactly that (see the second design bet above),
+and `state` (`pending → fired → done/retired`) is kept separate from `status`
+(`proposed`/`verified`), so an agent closing an obligation can never launder a
+proposal into a verified fact.
 
 ## Setup
 
@@ -156,11 +268,59 @@ uv run python -m product_memory.cli eval   # or: pm eval, once installed
 # register for ALL repos (user scope):
 claude mcp add --scope user product-memory -- \
   uv run --directory "$PWD" python -m product_memory.server
+
+# and install the rules that tell an agent when to call it:
+uv run pm wire
 ```
 
 Then point `projects.yaml` at your own repositories, delete or keep the demo
 `orbitcart`/`beacon` entries, and start capturing real memories with
 `propose_memory` as you work.
+
+## Wiring it into your agent
+
+Registering the server makes the tools *available*. It does not make an agent
+*use* them — nothing here fires unless the agent is told when to call it. That
+is a separate layer, and the two candidates are not equally strong: the server's
+own instructions are read once when it connects, while `CLAUDE.md` is
+re-injected every session. Use the strong one.
+
+`INSTRUCTION_BLOCK.md` is the single source of truth for that text. Install it:
+
+```bash
+uv run pm wire                       # into ~/.claude/CLAUDE.md (all projects)
+uv run pm wire --target ./CLAUDE.md  # or scope it to one repo
+uv run pm wire --target ./AGENTS.md  # Codex reads this instead
+uv run pm wire --check               # what would change; writes nothing
+uv run pm wire --print               # just print the block
+```
+
+`setup.sh` / `setup.ps1` offer this straight after registering the server, so a
+fresh install gets both layers.
+
+It is safe to re-run. `pm wire` replaces *only* the `## Product memory` section
+and leaves every other section byte for byte; it writes nothing at all when the
+file is already current; it backs up what it replaces to
+`CLAUDE.md.bak-<timestamp>`; and it asks before overwriting a section that
+differs from the canonical block (`--yes` skips the prompt, for scripts). The
+file belongs to you and you edit it by hand — those four properties are the
+whole reason this is a command and not a `cat >>`.
+
+Edit `INSTRUCTION_BLOCK.md` and re-run `pm wire` to change the rules; the first
+thing to edit is the project list, which ships as a placeholder.
+
+Until you do, `pm wire` will *create* a `CLAUDE.md` from the template but will
+refuse to overwrite a section that already has a real project list in it — two
+clones of this project (say a public one and your own) hold two different blocks
+aimed at the same default file, and the placeholder must never win that race.
+
+For the git-driven half of prospective memory, add a hook so commits activate
+intentions without anyone remembering to ask:
+
+```bash
+# .git/hooks/post-commit  (chmod +x)
+uv run --directory /path/to/product-memory pm fire --since HEAD~1 || true
+```
 
 ## Secrets
 
