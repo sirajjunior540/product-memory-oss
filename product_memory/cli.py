@@ -4,6 +4,7 @@
     pm search "query"        test retrieval by hand (retrieval quality gate)
     pm stale                 items whose source changed since source_commit
     pm doctor                health checks — a memory store fails quietly
+    pm reconcile             promote merged branch memories, retire dropped ones
     pm wire                  install the agent instruction block into CLAUDE.md
     pm intentions            open prospective-memory obligations
     pm fire --since REF      what those commits activated (git as event source)
@@ -61,6 +62,13 @@ def main(argv: list[str] | None = None) -> int:
                        help="only print problems, not the checks that passed")
     p_doc.add_argument("--json", action="store_true", dest="as_json",
                        help="machine-readable output")
+
+    p_rec = sub.add_parser(
+        "reconcile",
+        help="resolve branch-scoped memories against the default branch")
+    p_rec.add_argument("--project")
+    p_rec.add_argument("--dry-run", action="store_true", dest="dry_run",
+                       help="classify without writing anything")
 
     p_wire = sub.add_parser(
         "wire", help="install the agent instruction block into ~/.claude/CLAUDE.md")
@@ -253,6 +261,37 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         return 1 if (args.strict and warns) else 0
 
+    if args.command == "reconcile":
+        from . import branches
+
+        result = branches.reconcile(project=args.project, dry_run=args.dry_run)
+        labels = {
+            branches.MERGED: "promoted (now true of the default branch)",
+            branches.ABANDONED: "marked outdated (branch dropped, kept for history)",
+            branches.OPEN: "left alone (branch still in flight)",
+            branches.UNKNOWN: "could not classify",
+        }
+        total = sum(len(v) for v in result.values())
+        if not total:
+            print("no branch-scoped memories — nothing to reconcile")
+            return 0
+        for verdict, entries in result.items():
+            if not entries:
+                continue
+            print(f"\n{labels[verdict]}: {len(entries)}")
+            for e in entries:
+                print(f"  {e['id']} [{e['branch']}]")
+                print(f"    {e['reason']}")
+                if e.get("reanchored_to"):
+                    print(f"    source_commit re-anchored to {e['reanchored_to']}")
+        acted = len(result[branches.MERGED]) + len(result[branches.ABANDONED])
+        print(f"\n{total} scoped memory/ies; "
+              + (f"{acted} would change (dry run)" if args.dry_run
+                 else f"{acted} rewritten"))
+        if acted and not args.dry_run:
+            print("run `pm index` to pick the changes up")
+        return 0
+
     if args.command == "wire":
         import difflib
         from pathlib import Path as _Path
@@ -412,6 +451,8 @@ def main(argv: list[str] | None = None) -> int:
         body, redactions = redact_secrets(body)
         import re as _re
 
+        from .branches import current_branch, head_commit
+
         item = MemoryItem(
             id="{}-{}".format(
                 args.mem_type,
@@ -420,6 +461,8 @@ def main(argv: list[str] | None = None) -> int:
             project=args.project, repository=args.repository,
             type=args.mem_type, title=args.title[:200], status="proposed",
             source=args.source, updated_at=date.today(), tags=args.tags,
+            source_commit=head_commit(args.project, args.repository),
+            branch=current_branch(args.project, args.repository),
             file=args.anchor_file, symbol=args.symbol, content=body,
             refs=args.refs,
         )

@@ -324,6 +324,57 @@ def intention_health(items: list[MemoryItem], today: date | None = None) -> list
     return out
 
 
+def branch_scoped(items: list[MemoryItem]) -> list[Finding]:
+    """Memories still scoped to a feature branch, and whether it landed.
+
+    A note written on a branch describes code that is not on the default branch
+    yet, and reads exactly as authoritative as one that is. Reported here rather
+    than resolved, because doctor is read-only — `pm reconcile` acts.
+    """
+    from . import branches
+
+    scoped = [i for i in items if i.branch]
+    if not scoped:
+        return [Finding("branches", OK, "no branch-scoped memories")]
+
+    verdicts = collections.Counter()
+    detail: dict[str, list[str]] = collections.defaultdict(list)
+    for item in scoped:
+        status = branches.classify(item)
+        verdicts[status.verdict] += 1
+        detail[status.verdict].append(f"{item.id} [{status.branch}] — {status.reason}")
+
+    out = []
+    actionable = verdicts[branches.MERGED] + verdicts[branches.ABANDONED]
+    if actionable:
+        out.append(Finding(
+            "branches", WARN,
+            f"{verdicts[branches.MERGED]} merged and "
+            f"{verdicts[branches.ABANDONED]} abandoned branch-scoped memory/ies "
+            f"are unreconciled — the merged ones are being penalised in ranking "
+            f"though they are now true, and the abandoned ones still answer "
+            f"questions about code that will never exist",
+            _sample(detail[branches.MERGED] + detail[branches.ABANDONED]),
+            "run `pm reconcile` (promotes the merged, marks the abandoned "
+            "outdated — nothing is deleted)",
+        ))
+    if verdicts[branches.OPEN]:
+        out.append(Finding("branches", OK,
+                           f"{verdicts[branches.OPEN]} memory/ies scoped to a "
+                           f"branch still in flight",
+                           _sample(detail[branches.OPEN], 3)))
+    if verdicts[branches.UNKNOWN]:
+        out.append(Finding(
+            "branches", WARN,
+            f"{verdicts[branches.UNKNOWN]} branch-scoped memory/ies cannot be "
+            f"classified",
+            _sample(detail[branches.UNKNOWN]),
+            "usually a missing checkout (see the registry checks) or a memory "
+            "written without a source_commit",
+        ))
+    return out
+
+
 def secret_scan(items: list[MemoryItem]) -> list[Finding]:
     """Credential shapes that made it into a git-committed store.
 
@@ -357,6 +408,7 @@ CHECKS = (
     ("domain-rules", domain_rule_visibility),
     ("review", review_backlog),
     ("intentions", intention_health),
+    ("branches", branch_scoped),
     ("secrets", secret_scan),
 )
 

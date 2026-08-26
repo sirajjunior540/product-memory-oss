@@ -217,6 +217,10 @@ def is_live(item: MemoryItem, today: date | None = None) -> bool:
         item.type == "intention"
         and (item.state or "pending") in LIVE_STATES
         and not (item.expires_at and item.expires_at < today)
+        # An obligation from a branch that was dropped describes work that will
+        # never be needed. `pm reconcile` marks those 'outdated'; without this
+        # they would keep firing.
+        and item.status != "outdated"
     )
 
 
@@ -382,6 +386,8 @@ def record(
         body = f"WHEN: {trigger_resource} arrives\nDO: {action.strip()}"
     body, redactions = redact_secrets(body)
 
+    from .branches import current_branch, head_commit
+
     item = MemoryItem(
         id=f"intention-{_slug(title)}" or "intention",
         project=project,
@@ -390,6 +396,8 @@ def record(
         title=title[:200],
         status="proposed",
         source=source,
+        source_commit=head_commit(project, repository),
+        branch=current_branch(project, repository),
         updated_at=today,
         tags=list(tags or []),
         refs=list(refs or []),

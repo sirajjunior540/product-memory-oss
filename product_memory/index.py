@@ -33,6 +33,7 @@ CREATE TABLE items (
     source TEXT,
     source_commit TEXT,
     refs TEXT,           -- newline-joined PRD/ticket links
+    branch TEXT,         -- non-default branch it was written on, if any
     updated_at TEXT,
     tags TEXT,
     file TEXT,
@@ -79,6 +80,12 @@ BOOST_FRESH_90D = 1.0
 # is not displacement: it is BM25 IDF shifting because the corpus gained a
 # document containing "capture"/"refund". Adding any note does that.
 PENALTY_INTENTION = -2.5
+# A memory still scoped to a feature branch describes code that is not on the
+# default branch yet. Penalised, never filtered: "why did we do it that way on
+# that branch" is a real question, and the note is the only answer to it. Lighter
+# than the intention penalty because it is usually true of SOME checkout, just
+# not necessarily this one.
+PENALTY_BRANCH_SCOPED = -1.5
 
 _TOKEN_RE = re.compile(r"[A-Za-z0-9_]+")
 log = logging.getLogger(__name__)
@@ -104,12 +111,13 @@ def build(store_dir: Path = STORE_DIR, db_path: Path = DB_PATH) -> int:
             try:
                 conn.execute(
                     "INSERT INTO items VALUES "
-                    "(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (
                     item.id, item.project, item.repository, item.service,
                     item.type, item.status, item.title, item.source,
                     item.source_commit,
                     "\n".join(item.refs),
+                    item.branch,
                     item.updated_at.isoformat() if item.updated_at else None,
                     " ".join(item.tags), item.file, item.symbol,
                     item.trigger_type, item.trigger_resource, item.state,
@@ -143,6 +151,7 @@ def _row_to_item(row: sqlite3.Row) -> MemoryItem:
         title=row["title"], source=row["source"],
         source_commit=row["source_commit"],
         refs=row["refs"].split("\n") if row["refs"] else [],
+        branch=row["branch"],
         updated_at=date.fromisoformat(row["updated_at"]) if row["updated_at"] else None,
         tags=row["tags"].split() if row["tags"] else [],
         file=row["file"], symbol=row["symbol"],
@@ -168,6 +177,8 @@ def _score(row: sqlite3.Row, rank: float, tokens: list[str]) -> tuple[float, lis
         score += BOOST_VERIFIED
     if row["type"] == "intention":
         score += PENALTY_INTENTION
+    if row["branch"]:
+        score += PENALTY_BRANCH_SCOPED
     if row["updated_at"]:
         try:
             if date.fromisoformat(row["updated_at"]) >= date.today() - timedelta(days=90):

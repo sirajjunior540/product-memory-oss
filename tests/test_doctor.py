@@ -172,3 +172,32 @@ def test_an_anchor_that_repeats_the_repo_name_is_not_dead(tmp_path: Path):
     assert not doctor._anchor_exists(repo, "payments/refund.py")
     # a file that moved elsewhere in the tree must still read as dead
     assert not doctor._anchor_exists(repo, "billing/capture.py")
+
+
+# ---------------------------------------------------------------- branches
+
+
+def test_no_branch_scoped_memories_is_not_a_finding():
+    assert doctor.branch_scoped([item()])[0].level == doctor.OK
+
+
+def test_unreconciled_branch_memories_warn_and_point_at_reconcile(monkeypatch):
+    from product_memory import branches
+
+    verdicts = {
+        "m": branches.BranchStatus("m", "feature/x", branches.MERGED, "landed"),
+        "a": branches.BranchStatus("a", "feature/y", branches.ABANDONED, "dropped"),
+        "o": branches.BranchStatus("o", "feature/z", branches.OPEN, "in flight"),
+    }
+    monkeypatch.setattr(branches, "classify", lambda i: verdicts[i.id])
+    found = doctor.branch_scoped([
+        item(id="m", branch="feature/x"),
+        item(id="a", branch="feature/y"),
+        item(id="o", branch="feature/z"),
+    ])
+    warn = [f for f in found if f.level == doctor.WARN]
+    assert len(warn) == 1
+    assert "1 merged and 1 abandoned" in warn[0].summary
+    assert "pm reconcile" in (warn[0].fix or "")
+    # the in-flight one is reported, not warned about
+    assert any(f.level == doctor.OK and "in flight" in f.summary for f in found)

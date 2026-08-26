@@ -28,9 +28,9 @@ def _slug(text: str) -> str:
     return re.sub(r"[^A-Za-z0-9]+", "-", text).lower()[:70].strip("-")
 
 INSTRUCTIONS = """\
-Product memory for all of the user's projects. It explains what the system
-MEANS and WHY it was built this way; the current code is the source of
-truth for HOW.
+Product memory for all of the user's projects (nine/murrsal, binya, enterprise,
+zakira, lamma, jar, ...). It explains what the system MEANS and WHY it was
+built this way; the current code is the source of truth for HOW.
 
 - Call get_task_context before planning any non-trivial change.
 - Call get_domain_rules before touching money paths, auth, or tenant isolation.
@@ -274,7 +274,16 @@ def propose_memory(
     """
     from datetime import date
 
+    from .branches import current_branch, head_commit
     from .models import MemoryItem
+
+    # Anchor the write in the repo's actual state. `source_commit` is what
+    # staleness measures from — without it a memory can never be checked, which
+    # is why most agent-written notes in the author's store were unanchored. The
+    # branch is recorded only when it is not the default one, so a note written
+    # on a feature branch can be reconciled once that work lands or is dropped.
+    branch = current_branch(project, repository)
+    commit = head_commit(project, repository)
 
     try:
         item = MemoryItem(
@@ -285,6 +294,8 @@ def propose_memory(
             title=title[:200],
             status="proposed",
             source=source,
+            source_commit=commit,
+            branch=branch,
             updated_at=date.today(),
             tags=tags or [],
             file=file,

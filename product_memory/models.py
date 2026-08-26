@@ -61,6 +61,21 @@ class MemoryItem(BaseModel):
     refs: list[str] = Field(default_factory=list)
     verified_by: str | None = None
     updated_at: date | None = None
+    # The branch this was written on, when it was not the repo's default.
+    #
+    # Metadata, deliberately NOT part of the id. Keying by branch would turn the
+    # same fact written on two branches into two live, rival notes under
+    # different ids — which is the duplicate-id collision this store already had
+    # to fix once, except by design. It also breaks updates: write_verified
+    # overwrites by id, so a branch in the id means an update from another branch
+    # creates a rival instead of revising the original.
+    #
+    # Its presence means "not yet reconciled onto the default branch": a memory
+    # written on a feature branch describes code that does not exist on main yet,
+    # which reads exactly as authoritative as one that does. That is the mirror
+    # of staleness — wrong about the present rather than the past — so it takes a
+    # rank penalty until `pm reconcile` resolves it, and is never hidden.
+    branch: str | None = None
     tags: list[str] = Field(default_factory=list)
     # code_symbol items only:
     file: str | None = None

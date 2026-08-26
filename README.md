@@ -152,6 +152,7 @@ product_memory/
   intentions.py         prospective memory: obligations + the trigger matcher
   instructions.py       `pm wire` — installs the CLAUDE.md rules idempotently
   doctor.py             `pm doctor` — the checks for how this store has failed before
+  branches.py           `pm reconcile` — did the branch this memory came from land?
   staleness.py           flags memories whose source code/doc changed since
   server.py             FastMCP stdio server — the MCP tools
   webapp.py             FastAPI local server (`pm serve`), loopback only
@@ -176,6 +177,7 @@ pm review                # the only path from proposed to verified
 pm index && pm embed     # rebuild the keyword index and the chunked vector index
 pm stale                 # notes whose source moved on
 pm doctor                # health checks; exit 1 on errors — wire it to a hook
+pm reconcile             # resolve branch-scoped memories once the branch lands
 pm wire                  # install the agent rules into ~/.claude/CLAUDE.md
 pm wire --check          # is that file current? (writes nothing)
 pm intentions            # open obligations (prospective memory)
@@ -278,6 +280,45 @@ uv run pm wire
 Then point `projects.yaml` at your own repositories, delete or keep the demo
 `orbitcart`/`beacon` entries, and start capturing real memories with
 `propose_memory` as you work.
+
+## Branch-scoped memories
+
+A memory written on a feature branch describes code that is not on the default
+branch yet. Returned from `why_code` it reads exactly as authoritative as one
+that is — the mirror image of staleness: wrong about the present rather than
+about the past. `source_commit` cannot cover this. If the branch is abandoned,
+staleness reports "the file changed since source_commit", which sounds like
+*re-verify this* when the truth is *this was never adopted* — same signal,
+opposite remedy.
+
+So writes record the branch when it is not the default one, and `pm reconcile`
+resolves them later:
+
+```bash
+pm reconcile --dry-run   # classify without writing
+pm reconcile             # promote the merged, retire the dropped
+```
+
+| Verdict | What happens |
+|---|---|
+| **merged** | promoted: scope dropped, `source_commit` re-anchored to the default branch's tip so staleness measures from where the code actually is |
+| **abandoned** | marked `outdated` — excluded from answers, **kept in the store**. "We tried this and dropped it" is often the most valuable note there is, and the next person to propose that design deserves to find it |
+| **open** | left scoped, and penalised in ranking |
+| **unknown** | reported, never guessed at (usually a missing checkout) |
+
+Merged branches are still detected after the branch is deleted, which is the
+normal case when a host deletes on merge: `source_commit` is what survives, and
+that is why it is captured at write time.
+
+**Branch is metadata, never part of the id.** Keying by branch would turn the
+same fact written on two branches into two live rival notes under different ids —
+the duplicate-id collision this store already had to fix once, except by design.
+It would also break updates, since `write_verified` overwrites by id. A scoped
+memory takes a rank penalty instead, and is never hidden: "why did we do it that
+way on that branch" is a real question and the note is the only answer to it.
+
+`pm doctor` reports what is unreconciled; `pm reconcile` is what changes the
+store. Doctor stays read-only, with a test that says so.
 
 ## `pm doctor` — because a memory store fails quietly
 
