@@ -18,10 +18,10 @@ import re
 from mcp.server.fastmcp import FastMCP
 from pydantic import ValidationError
 
-from . import index, retrieval, store
+from . import index, intentions, retrieval, store
 from .digest import digest_hit
 from .ingest.claude_memory import redact_secrets
-from .models import TaskContext, WhyCard
+from .models import PendingIntention, TaskContext, WhyCard
 
 
 def _slug(text: str) -> str:
@@ -39,6 +39,14 @@ truth for HOW.
   conflict; never silently pick a side.
 - On task completion, propose_memory a code_symbol why-entry for each function
   you added or meaningfully changed, plus one worklog entry.
+- get_task_context also returns `pending_intentions`: obligations recorded in an
+  earlier session that THIS task's paths just activated. Read them before
+  planning — they are things already promised, not suggestions. Call
+  resolve_intention when you have acted on one.
+- record_intention when work must happen later but cannot happen now, and the
+  trigger is knowable: "when capture.py changes, re-check the refund path".
+  Better than a TODO comment because it finds the next session instead of
+  waiting to be read.
 """
 
 mcp = FastMCP(name="product-memory", instructions=INSTRUCTIONS)
@@ -147,6 +155,88 @@ def why_code(file: str, symbol: str | None = None) -> WhyCard | None:
 def get_recent_work(project: str | None = None, since: str | None = None) -> list[dict]:
     """Worklog: what was done and why, newest first. since = ISO date."""
     return retrieval.recent_work(project, since)
+
+
+@mcp.tool()
+def record_intention(
+    title: str,
+    action: str,
+    project: str,
+    trigger_type: str,
+    trigger_resource: str,
+    repository: str | None = None,
+    refs: list[str] | None = None,
+    tags: list[str] | None = None,
+    source: str | None = None,
+    expires_at: str | None = None,
+    expires_in_days: int | None = None,
+) -> dict:
+    """Record something that must happen LATER, when a condition occurs.
+
+    Prospective memory: the other tools answer questions you thought to ask,
+    this one makes a future session get told without asking. Use it when you
+    find work that cannot be done now but whose trigger is knowable —
+    "when the payment contract changes, RefundService needs re-checking" —
+    instead of leaving a TODO nobody re-reads.
+
+    trigger_type / trigger_resource:
+      * "path"   — "orbitcart/payments/capture.py", a directory ("payments/"),
+                   or a glob ("payments/*.py"). A bare basename must match
+                   exactly; it will NOT match the same filename elsewhere.
+      * "symbol" — "orbitcart/payments/capture.py::capture_payment". Fires when
+                   that name appears in a diff to that file.
+      * "date"   — an ISO date, "2026-09-15". Fires on or after it.
+
+    `action` is what the future session should DO. `refs` are the memory ids to
+    re-read when it fires (the ones that make the obligation make sense) — an
+    intention whose action is "re-plan using these" is how you defer a decision
+    you cannot make yet.
+
+    Every intention expires: `expires_in_days` (default 90) or an explicit
+    `expires_at`. That is not a nicety — an obligation that fires forever on a
+    trigger nobody cares about is how this whole mechanism gets ignored. One
+    already covering the same trigger is reported as a duplicate rather than
+    recorded twice.
+    """
+    return intentions.record(
+        title=title, action=action, project=project, repository=repository,
+        trigger_type=trigger_type, trigger_resource=trigger_resource,
+        refs=refs, tags=tags, source=source,
+        expires_at=expires_at, expires_in_days=expires_in_days,
+    )
+
+
+@mcp.tool()
+def resolve_intention(
+    memory_id: str, outcome: str = "done", note: str | None = None
+) -> dict:
+    """Close an intention that fired: outcome 'done' (you acted on it) or
+    'retired' (no longer relevant). Call it as soon as you have handled one.
+
+    Unresolved intentions keep firing, and after a handful of fires they are
+    retired automatically as too broad — so an obligation you satisfied but
+    never closed looks identical to one nobody ever cared about.
+    """
+    return intentions.resolve(memory_id, outcome=outcome, note=note)
+
+
+@mcp.tool()
+def get_pending_intentions(
+    project: str | None = None,
+    repository: str | None = None,
+    paths: list[str] | None = None,
+) -> list[PendingIntention]:
+    """Open obligations, optionally filtered to the ones a set of paths
+    activates. get_task_context already includes these for the task at hand;
+    call this to ask directly — e.g. before a release, or when picking up work
+    in a repo you have not touched in a while."""
+    if paths:
+        return intentions.for_task("", paths=paths, project=project,
+                                   repository=repository)
+    return [
+        intentions.as_pending(i, "structured", "open obligation")
+        for i in intentions.live_intentions(project, repository)
+    ]
 
 
 @mcp.tool()

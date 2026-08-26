@@ -25,9 +25,19 @@ MemoryType = Literal[
     "worklog",
     "risk",
     "verification",
+    # Prospective memory: an obligation that fires when the world moves,
+    # rather than a fact that answers a question. See intentions.py.
+    "intention",
 ]
 
 MemoryStatus = Literal["verified", "proposed", "outdated"]
+
+# `status` is TRUST (did a human check this?); `state` is LIFECYCLE (is this
+# obligation still open?). They are deliberately separate fields: an intention
+# a person verified is still allowed to be done, and an unreviewed one is still
+# allowed to be pending. Only intentions carry a state.
+IntentionState = Literal["pending", "fired", "done", "retired"]
+TriggerType = Literal["path", "symbol", "date"]
 
 
 class MemoryItem(BaseModel):
@@ -55,8 +65,40 @@ class MemoryItem(BaseModel):
     # code_symbol items only:
     file: str | None = None
     symbol: str | None = None
+    # intention items only (prospective memory — see intentions.py). Trigger
+    # matching is structured, so these are real fields rather than prose in the
+    # body: `refs` carries the memory ids to re-read when the intention fires.
+    trigger_type: TriggerType | None = None
+    trigger_resource: str | None = None  # path, "path::symbol", or ISO date
+    state: IntentionState | None = None
+    # Never optional in practice: `intentions.record` always sets one. An
+    # obligation with no end date is a false-fire generator with no off switch.
+    expires_at: date | None = None
+    fired_count: int = 0
+    last_fired: date | None = None
+    dedupe_key: str | None = None
     # body + provenance of the store file itself:
     content: str = ""
+    store_path: str | None = None
+
+
+class PendingIntention(BaseModel):
+    """An obligation that just fired, as returned inside context packets.
+
+    `reason` is the whole point: an intention arriving without the event that
+    activated it reads as unexplained nagging, and gets ignored.
+    """
+
+    id: str
+    intention: str  # the title: what has to happen
+    action: str  # the body: WHEN/DO, and any why
+    trigger: str  # human-readable trigger, e.g. "path: payments/capture.py"
+    reason: str  # what activated it, e.g. "changed path matches ..."
+    tier: Literal["structured", "text"] = "structured"
+    context_refs: list[str] = Field(default_factory=list)
+    state: IntentionState = "pending"
+    fired_count: int = 0
+    expires_at: date | None = None
     store_path: str | None = None
 
 
@@ -108,6 +150,9 @@ class TaskContext(BaseModel):
     relevant_code: list[CodeReference] = Field(default_factory=list)
     risks: list[str] = Field(default_factory=list)
     verification: list[str] = Field(default_factory=list)
+    # Prospective memory. Everything above answers "what do we know"; this
+    # answers "what did we promise to do when this happened".
+    pending_intentions: list[PendingIntention] = Field(default_factory=list)
     conflicts: list[Conflict] = Field(default_factory=list)
     freshness: Freshness = Field(default_factory=Freshness)
 

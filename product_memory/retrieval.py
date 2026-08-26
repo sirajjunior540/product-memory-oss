@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 import subprocess
 
-from . import index
+from . import index, intentions
 from .config import repo_path
 from .models import (
     CodeReference,
@@ -72,6 +72,11 @@ def build_task_context(
 ) -> TaskContext:
     """Query the index per scope and assemble a compact TaskContext packet.
 
+    Also the activation point for prospective memory: the `paths` a caller
+    already passes describe an event, so any open intention triggered by those
+    paths rides back in `pending_intentions`. Read-only — see
+    `intentions.for_task` for why this path does not count fires.
+
     Conflict detection between memory statements arrives with Phase 4 (needs
     verification metadata density); until then `conflicts` stays empty and
     agents are instructed to report memory-vs-code disagreements themselves.
@@ -101,6 +106,9 @@ def build_task_context(
         ],
         risks=[i.title for i in per_scope["risks"]],
         verification=[i.title for i in per_scope["verification"]],
+        pending_intentions=intentions.for_task(
+            task, paths=paths, project=project, repository=repository
+        ),
         freshness=Freshness(
             repository_commit=_repo_commit(project, repository),
             items_considered=considered,

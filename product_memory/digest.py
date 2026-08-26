@@ -30,7 +30,8 @@ SNIPPET_CHARS = 400
 _STOPWORDS = frozenset(
     """a an and are as at be by for from has have how in into is it its of on or
     s so that the their there they this to was were what when where which who
-    why will with would you your do does did not no can could should""".split()
+    why will with would you your do does did not no can could should
+    i me my we us our ours been being am was had having""".split()
 )
 
 
