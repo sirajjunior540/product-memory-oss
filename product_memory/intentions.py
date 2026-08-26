@@ -46,7 +46,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from . import store
-from .config import STORE_DIR, load_registry, repo_path
+from .config import STORE_DIR, repo_path
 from .models import MemoryItem, PendingIntention
 
 # An obligation with no end date is a false-fire generator with no off switch,
@@ -588,18 +588,20 @@ def fire(
     result: dict = {"retired": [] if dry_run else sweep(today, store_dir),
                     "fired": [], "errors": []}
 
+    # Scopes come from the INTENTIONS, not from projects.yaml. Scoping activation
+    # to the registry meant a project with memories but no registry entry could
+    # never fire — in the author's own store that silently covered the single
+    # largest project, 17% of the store. An obligation must not be unreachable
+    # because of a missing config line; an unresolvable checkout is reported as
+    # an error below instead of skipped in silence.
     scopes: list[tuple[str, str | None]] = []
     if paths is not None:
         scopes = [(project or "", repository)]
     else:
-        registry = load_registry()["projects"]
-        for name, cfg in registry.items():
-            if project and name != project:
-                continue
-            for repo_name in (cfg.get("repositories") or {}):
-                if repository and repo_name != repository:
-                    continue
-                scopes.append((name, repo_name))
+        scopes = sorted({
+            (i.project, i.repository)
+            for i in live_intentions(project, repository, today, store_dir)
+        })
 
     for scope_project, scope_repo in scopes:
         if paths is not None:

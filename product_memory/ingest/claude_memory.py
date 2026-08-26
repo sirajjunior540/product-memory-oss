@@ -1,9 +1,8 @@
 """Import Claude Code auto-memory (~/.claude/projects/*/memory/*.md).
 
-This is the seed corpus: however many curated files exist across your
-projects. Source frontmatter is `name` / `description` / `metadata.type`;
-mapping to store types (naming convention wins over metadata when the
-filename is explicit):
+This is the seed corpus: ~165 curated files across 7 projects. Source
+frontmatter is `name` / `description` / `metadata.type`; mapping to store
+types (naming convention wins over metadata when the filename is explicit):
 
     feedback  -> gotcha        (most are workflow/code gotchas)
     reference -> runbook
@@ -32,16 +31,16 @@ from ..store import write_item
 
 CLAUDE_PROJECTS = Path("~/.claude/projects").expanduser()
 
-# Claude Code turns a repo's absolute path into a project dir slug by
-# replacing path separators with hyphens (e.g. /Users/you/code/beacon ->
-# "-Users-you-code-beacon"). Map each slug you actually have to the
-# (project id, repository) pair it belongs to in projects.yaml — this has
-# to be a real path on your machine, so it can't ship pre-filled here.
-#
-# Example, if your demo repos were real checkouts under ~/code:
-#   "-Users-you-code-orbitcart": ("orbitcart", "orbitcart"),
-#   "-Users-you-code-beacon": ("beacon", "beacon"),
-DIR_TO_PROJECT: dict[str, tuple[str, str]] = {}
+# Claude project dir slug -> (project id, repository) in projects.yaml
+DIR_TO_PROJECT: dict[str, tuple[str, str]] = {
+    "-Users-admin-Documents-repo-murrsal-microservices": ("nine", "murrsal-microservices"),
+    "-Users-admin-Documents-lamma": ("lamma", "lamma"),
+    "-Users-admin-Documents-repo-enterprise-enterprise-backend": ("enterprise", "enterprise-backend"),
+    "-Users-admin-Documents-repo-zakira": ("zakira", "zakira"),
+    "-Users-admin-Documents-repo-jar-jarvis": ("jar", "jarvis"),
+    "-Users-admin-Documents-repo-Enterviewer": ("enterviewer", "Enterviewer"),
+    "-Users-admin-Documents-repo-murrsal-microservices-sirajjunior-back": ("nine", "sirajjunior-back"),
+}
 
 TYPE_MAP = {"feedback": "gotcha", "reference": "runbook", "project": "architecture"}
 
@@ -103,6 +102,16 @@ _LABEL_RE = re.compile(
     r"[`'\"]?((?=[A-Za-z0-9!@#$%^&*_-]*\d)(?=[A-Za-z0-9!@#$%^&*_-]*[A-Z!@#$%^&*_])"
     r"[A-Za-z0-9!@#$%^&*_-]{8,})[`'\"]?"
 )
+# A trailing dot-extension means this is a filename, not a credential. Added
+# because _PAIR_RE was firing on every `docs/VE-1234_some_plan.md` in the store:
+# it demands a digit, an uppercase and a punctuation character in the value,
+# which describes a ticket-prefixed filename exactly as well as it describes a
+# password. Measured on the author's store before this changed: 104 memories had
+# a POINTER destroyed this way versus 13 correct credential redactions — an 8:1
+# false-positive ratio on a path that runs on every single write, and the pointer
+# is the one thing a memory exists to carry.
+_FILENAME_RE = re.compile(r"\.[A-Za-z][A-Za-z0-9]{0,5}$")
+
 _PAIR_RE = re.compile(
     r"\b([\w.@-]{3,})/[`'\"]?((?=[^\s/`'\"]*\d)(?=[^\s/`'\"]*[!@#$%^&*_-])"
     r"(?=[^\s/`'\"]*[A-Z])[A-Za-z0-9!@#$%^&*_.-]{8,})[`'\"]?"
@@ -119,12 +128,13 @@ def redact_secrets(text: str) -> tuple[str, int]:
             text = text.replace(literal, REDACTED)
     text, n = _LABEL_RE.subn(lambda m: f"{m.group(1)}{m.group(2)}{REDACTED}", text)
     total += n
-    text, n = _PAIR_RE.subn(lambda m: f"{m.group(1)}/{REDACTED}", text)
-    total += n
     text, n = _URL_CRED_RE.subn(lambda m: f"{m.group(1)}{REDACTED}{m.group(3)}", text)
     total += n
 
-    # Proximity pass, line by line.
+    # Proximity pass, line by line. `word/Value1!` is indistinguishable from
+    # `directory/File_1.md` on its own, so the pair pattern only fires on a line
+    # that also names a credential — the same gate the backticked pass has always
+    # used. Ungated, it ate filenames across the store.
     out_lines = []
     for line in text.split("\n"):
         if _CRED_LINE_RE.search(line):
@@ -136,6 +146,16 @@ def redact_secrets(text: str) -> tuple[str, int]:
                 return m.group(0)
 
             line = _BACKTICKED_RE.sub(_sub, line)
+
+            def _pair_sub(m: re.Match) -> str:
+                nonlocal total
+                value = m.group(2)
+                if _FILENAME_RE.search(value) or not _looks_like_secret(value):
+                    return m.group(0)
+                total += 1
+                return f"{m.group(1)}/{REDACTED}"
+
+            line = _PAIR_RE.sub(_pair_sub, line)
         out_lines.append(line)
     return "\n".join(out_lines), total
 

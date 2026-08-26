@@ -103,3 +103,30 @@ def test_rewriting_the_same_note_in_place_still_overwrites(tmp_path: Path):
     assert first == again
     items = list(iter_items(tmp_path))
     assert len(items) == 1 and "revised" in items[0].content
+
+
+# --- redaction precision ---------------------------------------------------
+#
+# redact_secrets runs on every write, so a false positive is not noise — it
+# destroys the pointer the memory existed to carry. Measured on the author's
+# store before the pair pattern was gated: 104 memories had a path replaced with
+# the redaction marker against 13 correct credential redactions.
+
+REDACTION_CASES = [
+    ("docs/VE-3967_manual_test_scenarios.md is the plan", False),
+    ("the token rotation doc is docs/VE-3967_Manual_Test.md", False),
+    ('<img src="https://img.shields.io/badge/Build-Passing_1-green">', False),
+    ("src/ledger/TASK_TRANSITIONS_v2.ts changed", False),
+    ("admin login is someuser/Hunter2!xyz", True),
+    ("password: Sup3rSecret!value", True),
+    ("postgres://user:P4ssw0rd!x@db.internal:5432/app", True),
+    ("we rotate the API token every 90 days", False),
+]
+
+
+@pytest.mark.parametrize("text,should_redact", REDACTION_CASES)
+def test_redaction_precision(text, should_redact):
+    from product_memory.ingest.claude_memory import redact_secrets
+
+    _, n = redact_secrets(text)
+    assert (n > 0) is should_redact, f"{text!r} -> {n} redaction(s)"

@@ -3,6 +3,7 @@
     pm index                 rebuild index.sqlite from memory-store/
     pm search "query"        test retrieval by hand (retrieval quality gate)
     pm stale                 items whose source changed since source_commit
+    pm doctor                health checks — a memory store fails quietly
     pm wire                  install the agent instruction block into CLAUDE.md
     pm intentions            open prospective-memory obligations
     pm fire --since REF      what those commits activated (git as event source)
@@ -50,6 +51,16 @@ def main(argv: list[str] | None = None) -> int:
 
     p_stale = sub.add_parser("stale", help="report memories whose source changed")
     p_stale.add_argument("--project")
+
+    p_doc = sub.add_parser(
+        "doctor", help="check the store's connection to reality (exit 1 on errors)")
+    p_doc.add_argument("--project", help="limit the checks to one project")
+    p_doc.add_argument("--strict", action="store_true",
+                       help="fail on warnings too, not just errors")
+    p_doc.add_argument("--quiet", action="store_true",
+                       help="only print problems, not the checks that passed")
+    p_doc.add_argument("--json", action="store_true", dest="as_json",
+                       help="machine-readable output")
 
     p_wire = sub.add_parser(
         "wire", help="install the agent instruction block into ~/.claude/CLAUDE.md")
@@ -203,6 +214,44 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{r.item_id}: {r.reason}")
         print(f"{len(reports)} stale/uncheckable item(s)")
         return 0 if not reports else 1
+
+    if args.command == "doctor":
+        import json as _json
+
+        from . import doctor
+
+        findings = doctor.run(project=args.project)
+        errors = [f for f in findings if f.level == doctor.ERROR]
+        warns = [f for f in findings if f.level == doctor.WARN]
+
+        if args.as_json:
+            print(_json.dumps([
+                {"check": f.check, "level": f.level, "summary": f.summary,
+                 "detail": f.detail, "fix": f.fix}
+                for f in findings
+            ], indent=2))
+        else:
+            mark = {doctor.ERROR: "FAIL", doctor.WARN: "WARN", doctor.OK: "ok  "}
+            for f in findings:
+                if args.quiet and f.level == doctor.OK:
+                    continue
+                print(f"{mark[f.level]}  [{f.check}] {f.summary}")
+                for line in f.detail:
+                    print(f"        {line}")
+                if f.fix and f.level != doctor.OK:
+                    print(f"        -> {f.fix}")
+            print()
+            if errors or warns:
+                print(f"{len(errors)} error(s), {len(warns)} warning(s)")
+            else:
+                print("all checks passed")
+
+        # Errors fail the run; warnings do not, unless asked. A store that
+        # cannot be indexed is broken; one with a few dead anchors is degraded,
+        # and failing a cron job over it would train someone to ignore the cron.
+        if errors:
+            return 1
+        return 1 if (args.strict and warns) else 0
 
     if args.command == "wire":
         import difflib

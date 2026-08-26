@@ -151,6 +151,7 @@ product_memory/
   retrieval.py          packet assembly (deterministic, no LLM)
   intentions.py         prospective memory: obligations + the trigger matcher
   instructions.py       `pm wire` — installs the CLAUDE.md rules idempotently
+  doctor.py             `pm doctor` — the checks for how this store has failed before
   staleness.py           flags memories whose source code/doc changed since
   server.py             FastMCP stdio server — the MCP tools
   webapp.py             FastAPI local server (`pm serve`), loopback only
@@ -174,6 +175,7 @@ pm conventions --project beacon --repo beacon   # derive a repo's house style
 pm review                # the only path from proposed to verified
 pm index && pm embed     # rebuild the keyword index and the chunked vector index
 pm stale                 # notes whose source moved on
+pm doctor                # health checks; exit 1 on errors — wire it to a hook
 pm wire                  # install the agent rules into ~/.claude/CLAUDE.md
 pm wire --check          # is that file current? (writes nothing)
 pm intentions            # open obligations (prospective memory)
@@ -276,6 +278,34 @@ uv run pm wire
 Then point `projects.yaml` at your own repositories, delete or keep the demo
 `orbitcart`/`beacon` entries, and start capturing real memories with
 `propose_memory` as you work.
+
+## `pm doctor` — because a memory store fails quietly
+
+Nothing errors when a memory store goes wrong. Answers just get worse, and
+nobody is told. Every check in `pm doctor` exists because of something that
+happened silently in a real store, not because it seemed prudent:
+
+| Check | The failure it caught |
+|---|---|
+| `index` | `pm index` refused to rebuild for weeks. Writes never touch the index, so every `propose_memory` looked fine while retrieval served a stale one. |
+| `registry` | The largest project in the store had no `projects.yaml` entry, so staleness could not check it and activation never scanned it. |
+| `registry-paths` | Registry entries kept pointing at repositories that had moved. A moved checkout looks exactly like a clean bill of health. |
+| `anchors` | A sixth of anchored memories described files that no longer existed — and kept being retrieved as authoritative. |
+| `domain-rules` | Half the store was `proposed`, while `get_domain_rules` filters to verified only. The guard the instructions call mandatory was answering from a fraction of what the store knew. |
+| `secrets` | Credential shapes in a git-committed store. |
+| `intentions` | Obligations naming a repo that cannot be resolved, so no commit can ever activate them. |
+
+```bash
+pm doctor                # everything, with the checks that passed
+pm doctor --quiet        # only problems
+pm doctor --strict       # exit non-zero on warnings too, not just errors
+pm doctor --json         # for a hook or CI
+```
+
+Errors fail the run; warnings do not, unless `--strict`. That split is
+deliberate: a store that cannot be indexed is broken, while one with a few dead
+anchors is merely degraded — and failing a cron job over the second kind trains
+whoever reads it to ignore the first.
 
 ## Wiring it into your agent
 

@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Rebuild the index and check the store's health after a commit.
+#
+# WHY post-commit and not pre-commit: a health check must never stand between
+# you and committing a memory. Git ignores this hook's exit code, which is
+# exactly the property wanted here — the check reports, it cannot wedge the
+# workflow. `pm doctor --strict` in CI is the place for a gate.
+#
+# WHY it rebuilds the index: the MCP server rebuilds on demand (index.ensure),
+# the CLI does not. A commit that adds memories leaves index.sqlite behind, and
+# a stale index is the failure this whole hook exists to catch — `pm index`
+# refused to rebuild for weeks in this very repo while every write looked fine.
+#
+# WHY it does NOT run `pm fire`: intentions trigger on paths in your CODE
+# repositories, so activation belongs in THEIR post-commit hooks, not the memory
+# store's. Diffing the store against itself would never match a trigger.
+#
+# Install (from the repo root):
+#     ln -sf ../../hooks/post-commit .git/hooks/post-commit
+# A symlink rather than `git config core.hooksPath hooks`, so .git/hooks stays
+# the authority and nothing else in the repo changes behaviour.
+set -uo pipefail
+
+ROOT="$(git rev-parse --show-toplevel)"
+cd "$ROOT" || exit 0
+
+# Only pay the ~3s when the commit could actually have changed the answer.
+if ! git diff-tree --no-commit-id --name-only -r HEAD \
+     | grep -qE '^(memory-store/|product_memory/|projects.yaml)'; then
+  exit 0
+fi
+
+command -v uv >/dev/null 2>&1 || exit 0
+
+uv run pm index >/dev/null 2>&1 || {
+  printf '\n\033[31m! pm index failed — retrieval is serving a stale index.\033[0m\n'
+  printf '  run `uv run pm index` to see why (a duplicate id is the usual cause)\n\n'
+  exit 0
+}
+
+OUT="$(uv run pm doctor --quiet 2>&1)" || true
+if printf '%s' "$OUT" | grep -qE '^(FAIL|WARN)'; then
+  printf '\n\033[33m-- pm doctor --\033[0m\n%s\n\n' "$OUT"
+fi
+exit 0
