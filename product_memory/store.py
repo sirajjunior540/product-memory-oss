@@ -52,12 +52,28 @@ def serialize_item(item: MemoryItem) -> str:
     return f"---\n{fm}---\n{item.content.strip()}\n"
 
 
+def _target_path(item: MemoryItem, store_dir: Path = STORE_DIR) -> Path:
+    """Where this item belongs. The one definition of canonical placement."""
+    return store_dir / item.project / (item.repository or "_project") / f"{item.id}.md"
+
+
+def _free_id(memory_id: str, store_dir: Path = STORE_DIR) -> str:
+    """`id`, or `id-2`/`id-3`/... — the first not already used anywhere.
+
+    Scans the whole tree, not one directory: an id has to be unique across the
+    store because that is what the index keys on.
+    """
+    suffix = 2
+    while any(store_dir.rglob(f"{memory_id}-{suffix}.md")):
+        suffix += 1
+    return f"{memory_id}-{suffix}"
+
+
 def write_item(item: MemoryItem, store_dir: Path = STORE_DIR) -> Path:
     """Write an item to its canonical location memory-store/<project>/<repo>/.
     Idempotent: same id -> same path, overwritten (importers re-run safely)."""
-    repo_dir = store_dir / item.project / (item.repository or "_project")
-    repo_dir.mkdir(parents=True, exist_ok=True)
-    path = repo_dir / f"{item.id}.md"
+    path = _target_path(item, store_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(serialize_item(item), encoding="utf-8")
     return path
 
@@ -138,6 +154,22 @@ def write_verified(item: MemoryItem, verified_by: str, store_dir: Path = STORE_D
         prior = parse_item(existing)
         if prior.status == "verified" and (prior.verified_by or "") != "auto":
             raise HumanVerifiedCollision(item.id, existing)
+        # Same id, different home. `write_item` places by
+        # <project>/<repository>/<id>.md, so when this item's repository (or
+        # project) differs from where the id already lives, writing it would
+        # leave TWO files claiming one id — and `index.build` then refuses the
+        # whole rebuild, reporting one of them as unreachable. It happened for
+        # real, in the author's private store: three notes were written once
+        # under repository 'checkout' and again under 'acme/checkout', and
+        # `pm index` failed from then on.
+        #
+        # Suffixed rather than overwritten, because the two notes are about the
+        # same symbol but are not the same note — which of them is right, or
+        # whether they should be merged, is not a machine's call. Suffixed
+        # rather than refused, because losing a memory to protect an id is the
+        # worse trade. Same convention as `write_proposed`.
+        if existing.resolve() != _target_path(item, store_dir).resolve():
+            item = item.model_copy(update={"id": _free_id(item.id, store_dir)})
 
     item = item.model_copy(update={"status": "verified", "verified_by": verified_by})
     return write_item(item, store_dir)
