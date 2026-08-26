@@ -63,12 +63,48 @@ if ($claude) {
     if ($reply -match '^[Yy]$') {
         $dir = (Get-Location).Path
         claude mcp add --scope user product-memory -- uv run --directory "$dir" python -m product_memory.server
-        Ok "Connected. Restart Claude Code to pick it up."
+        Ok "Connected."
     } else {
         Write-Host "Skipped - you can do this later, see README.md."
     }
 } else {
     Write-Host "Claude Code CLI wasn't found on this machine - that's fine. See README.md for how to connect this to whatever coding agent you use." -ForegroundColor DarkGray
+}
+
+# 7. The rules that tell an agent WHEN to call the tools.
+#
+# Deliberately NOT nested inside step 6: registering the server and installing
+# the rules are two independent things, and the common re-run case is someone
+# who already registered it (so they answer "no" above) and would otherwise
+# never be offered the half that actually changes agent behaviour.
+if ($claude) {
+    Write-Host ""
+    Write-Host "The rules that tell an agent when to use this" -ForegroundColor White
+    $wireOut = (uv run pm wire --check 2>&1 | Out-String)
+    if ($LASTEXITCODE -eq 0) {
+        Ok "$HOME\.claude\CLAUDE.md is already up to date."
+    } elseif ($LASTEXITCODE -eq 2) {
+        # Refused on purpose - offering an install that cannot succeed would be
+        # worse than saying why.
+        Warn "Not installing the rules:"
+        Write-Host $wireOut
+    } else {
+        Write-Host "This adds a '## Product memory' section to $HOME\.claude\CLAUDE.md." -ForegroundColor DarkGray
+        Write-Host "Your other sections are kept untouched, and anything replaced is backed up." -ForegroundColor DarkGray
+        $reply = Read-Host "Install the instruction block? [y/N]"
+        if ($reply -match '^[Yy]$') {
+            # Exit 2 means it refused on purpose (e.g. the block here still has
+            # the placeholder project list while the target is already filled in).
+            uv run pm wire --yes
+            if ($LASTEXITCODE -ne 0) {
+                Write-Host "Not installed - see the message above." -ForegroundColor Yellow
+            }
+        } else {
+            Write-Host "Skipped - run 'uv run pm wire' whenever you want it."
+        }
+    }
+    Write-Host "Edit INSTRUCTION_BLOCK.md (start with the project list) and re-run 'uv run pm wire' to change the rules." -ForegroundColor DarkGray
+    Ok "Restart Claude Code to pick everything up."
 }
 
 Write-Host ""
